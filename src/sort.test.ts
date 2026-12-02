@@ -1,7 +1,7 @@
 // Tests for the Library sort comparators.
 // Run with: node --experimental-strip-types src/sort.test.ts
 
-import { SORTS } from "./sort.ts";
+import { SORTS, blanksLead, buildSorts } from "./sort.ts";
 import type { CatalogPhoto, ExifData } from "./safelight";
 
 function photo(id: string, exif: Partial<ExifData>): CatalogPhoto {
@@ -93,7 +93,7 @@ check("iso numeric", order("iso", isos), ["lo", "mid", "hi"]);
 check(
   "four sorts registered",
   SORTS.map((s) => s.label),
-  ["Camera", "Lens", "Focal Length", "ISO"],
+  ["Camera", "Lens", "Focal length", "ISO"],
 );
 
 // Each sort compares EXIF values only, and says so: the Library then sorts
@@ -102,6 +102,41 @@ check(
   "every sort declares it reads exif",
   SORTS.map((s) => s.reads.join()),
   ["exif", "exif", "exif", "exif"],
+);
+
+// Blanks follow the direction by default: descending (the comparator flipped)
+// puts them first, as core's own sorts do.
+function flipped(defs: typeof SORTS, idSuffix: string, photos: CatalogPhoto[]): string[] {
+  const def = defs.find((s) => s.id.endsWith(idSuffix));
+  if (!def) throw new Error(`no sort ${idSuffix}`);
+  return [...photos].sort((a, b) => -def.compare(a, b)).map((p) => p.id);
+}
+check("camera descending, blanks follow the direction", flipped(SORTS, "camera", cams), [
+  "none",
+  "sony",
+  "nikon",
+  "canon",
+]);
+
+// With blanks kept last, the comparator leads with them while descending, so
+// the flip leaves them at the end in either direction.
+let descending = false;
+const keepLast = buildSorts(() => descending);
+check(
+  "camera ascending, blanks kept last",
+  [...cams].sort(keepLast[0].compare).map((p) => p.id),
+  ["canon", "nikon", "sony", "none"],
+);
+descending = true;
+check("camera descending, blanks kept last", flipped(keepLast, "camera", cams), ["sony", "nikon", "canon", "none"]);
+check("lens descending, blanks kept last", flipped(keepLast, "lens", lenses), ["tele", "wide", "none"]);
+check("focal descending, blanks kept last", flipped(keepLast, "focal", focals), ["f300", "f135", "f50", "none"]);
+
+// The preference leads with blanks only while it is on and the Library is descending.
+check(
+  "blanks lead only when kept last and descending",
+  [blanksLead(false, "asc"), blanksLead(false, "desc"), blanksLead(true, "asc"), blanksLead(true, "desc")].map(String),
+  ["false", "false", "false", "true"],
 );
 
 console.log(`\n${passed} passed, ${failed} failed`);

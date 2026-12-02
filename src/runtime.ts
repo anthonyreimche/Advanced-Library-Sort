@@ -2,10 +2,10 @@
 // own React — we use api.react (captured at activate) and build elements with
 // createElement (no JSX), so nothing external needs resolving at bundle time.
 
+import type { ElementType, ReactElement, ReactNode } from "react";
 import type { SafelightAPI } from "./safelight";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ReactNS = any;
+type ReactNS = SafelightAPI["react"];
 
 let _react: ReactNS | null = null;
 let _api: SafelightAPI | null = null;
@@ -28,7 +28,6 @@ export function R(): ReactNS {
 }
 
 /** createElement shorthand. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function h(type: any, props?: any, ...children: any[]): any {
+export function h(type: ElementType, props?: object | null, ...children: ReactNode[]): ReactElement {
   return R().createElement(type, props, ...children);
 }

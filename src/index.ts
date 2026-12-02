@@ -1,6 +1,6 @@
 // Advanced Library Sort — optional SafeLight extension.
 //
-// Adds Lightroom-style Library sort orders (camera, lens, focal length, ISO) to
+// Adds Library sort orders (camera, lens, focal length, ISO) to
 // the toolbar's sort dropdown, plus a live search bar (filename / keyword /
 // EXIF / query syntax) and a "Smart Searches" panel for saved query+filter
 // combos. All logic lives here; core only provides generic hooks: a grid-filter
@@ -11,14 +11,18 @@ import type { SafelightAPI } from "./safelight";
 import { initRuntime } from "./runtime";
 import { initSearchStore } from "./search-store";
 import { buildMatcher, isQueryActive, queryReadsEdits } from "./query";
-import { SORTS } from "./sort";
+import { blanksLead, buildSorts } from "./sort";
 import { SearchBar } from "./SearchBar";
 import { SearchToggle } from "./SearchToggle";
 import { ID, TOGGLE_SEARCH_ACTION } from "./shortcut";
 import { SmartSearchesPanel } from "./SmartSearches";
+import { BLANKS_LAST_KEY, settingsContribution } from "./settings";
+import { SEARCH_BAR_ORDER, SEARCH_TOGGLE_ORDER } from "./slots";
 
 const GRID_FILTER_ID = `${ID}.filter`;
 const DEBOUNCE_MS = 150;
+
+let stopSettings: (() => void) | null = null;
 
 export function activate(api: SafelightAPI): void {
   initRuntime(api);
@@ -26,7 +30,21 @@ export function activate(api: SafelightAPI): void {
 
   // ── Sort orders (camera / lens / focal length / ISO) ───────────────────────
   // Added to the core sort dropdown; core resolves the comparator by id.
-  for (const sort of SORTS) api.registerLibrarySort(sort);
+  let keepBlanksLast = api.settings.get<boolean>(BLANKS_LAST_KEY, false);
+  const sorts = buildSorts(() =>
+    blanksLead(keepBlanksLast, api.stores.useUIStore.getState().sortDirection),
+  );
+  const registerSorts = () => {
+    for (const sort of sorts) api.registerLibrarySort(sort);
+  };
+  registerSorts();
+  api.registerSettings(settingsContribution);
+  // A fresh registration is what makes the Library sort again.
+  stopSettings = api.settings.onChange((key, value) => {
+    if (key !== BLANKS_LAST_KEY) return;
+    keepBlanksLast = value === true;
+    registerSorts();
+  });
 
   // ── Search ─────────────────────────────────────────────────────────────────
   // Rebuild the grid predicate from the current query and (re)register it.
@@ -35,7 +53,7 @@ export function activate(api: SafelightAPI): void {
     const { query } = store.getState();
     api.registerGridFilter({
       id: GRID_FILTER_ID,
-      test: buildMatcher(query, api.catalog.editedAt),
+      test: buildMatcher(query, api.catalog.editedAt, api.library.isRawName),
       // An empty box reads no photo field; a query may read any of them.
       reads: isQueryActive(query) ? undefined : [],
       // An edited: term reads edit times, which are no photo field.
@@ -60,7 +78,7 @@ export function activate(api: SafelightAPI): void {
     id: `${ID}.bar`,
     slot: "library-subbar",
     component: SearchBar,
-    order: 0,
+    order: SEARCH_BAR_ORDER,
   });
 
   // The toolbar's Search button, beside the other Library actions.
@@ -68,20 +86,23 @@ export function activate(api: SafelightAPI): void {
     id: `${ID}.toggle`,
     slot: "library-toolbar",
     component: SearchToggle,
+    order: SEARCH_TOGGLE_ORDER,
   });
 
   // Ctrl+F (Cmd+F on a Mac) toggles the search bar, rebindable in
   // Preferences ▸ Shortcuts. Opening focuses it (SearchBar effect); closing
-  // clears the query.
+  // clears the query. Keybindings fire in every module, and the bar shows only
+  // in the Library, so elsewhere the press must leave its state alone.
   api.registerKeybinding({
     id: TOGGLE_SEARCH_ACTION,
     label: "Toggle library search",
     category: "Library",
     defaultCombo: "Ctrl+F",
-    handler: () => store.getState().toggle(),
+    handler: () => store.getState().toggleIn(api.stores.useUIStore.getState().activeModule),
   });
 
-  // Saved searches panel, docked on the left of the Library.
+  // Saved searches panel, docked on the left of the Library. Core heads an
+  // extension's only panel with the extension's name, not this title.
   api.registerPanel({
     id: `${ID}.smart`,
     title: "Smart Searches",
@@ -91,6 +112,8 @@ export function activate(api: SafelightAPI): void {
 }
 
 export function deactivate(): void {
-  // No standing side effects: the host sweeps the registry (grid filter, slot,
-  // library sorts, panel, keybinding) when the extension is disabled/uninstalled.
+  // The host sweeps the registry (grid filter, slot, library sorts, panel,
+  // keybinding, settings); the settings listener is ours to drop.
+  stopSettings?.();
+  stopSettings = null;
 }

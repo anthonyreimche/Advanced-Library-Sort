@@ -31,6 +31,18 @@ function toggled(s) {
 		query: s.query
 	};
 }
+/** The shortcut's toggle: the bar lives in the Library, so elsewhere it does nothing. */
+function toggledFrom(s, module) {
+	return module === "library" ? toggled(s) : s;
+}
+/** The bar after applying a saved search: a query that narrows the grid is
+*  always shown, never left filtering from a closed bar. */
+function applied(s, query, active) {
+	return {
+		visible: s.visible || active,
+		query
+	};
+}
 let store = null;
 function initSearchStore(api) {
 	store = api.stores.create((set) => ({
@@ -38,7 +50,9 @@ function initSearchStore(api) {
 		setQuery: (q) => set({ query: q }),
 		visible: false,
 		setVisible: (v) => set({ visible: v }),
-		toggle: () => set(toggled)
+		toggle: () => set(toggled),
+		toggleIn: (module) => set((s) => toggledFrom(s, module)),
+		apply: (query, active) => set((s) => applied(s, query, active))
 	}));
 	return store;
 }
@@ -59,13 +73,19 @@ const NO = /* @__PURE__ */ new Set([
 	"n",
 	"false"
 ]);
+const TYPE_SYNONYMS = {
+	jpg: ["jpeg"],
+	jpeg: ["jpg"],
+	tif: ["tiff"],
+	tiff: ["tif"]
+};
 /** Build a matcher from a raw query. Empty/whitespace matches everything.
 *  Without `editedAt` (a Safelight older than 3.2.6), an edited: term matches
-*  nothing. */
-function buildMatcher(raw, editedAt) {
+*  nothing; without `isRawName`, type:raw and a bare raw match nothing. */
+function buildMatcher(raw, editedAt, isRawName) {
 	const tokens = tokenize(raw);
 	if (tokens.length === 0) return () => true;
-	const clauses = tokens.map((token) => compileToken(token, editedAt));
+	const clauses = tokens.map((token) => compileToken(token, editedAt, isRawName));
 	return (photo) => clauses.every((c) => c(photo));
 }
 /** Whether a query has an edited: term, so its matcher reads edit times. */
@@ -82,21 +102,21 @@ function isQueryActive(raw) {
 function tokenize(raw) {
 	return raw.trim().split(/\s+/).filter(Boolean);
 }
-function compileToken(token, editedAt) {
+function compileToken(token, editedAt, isRawName) {
 	const colon = token.indexOf(":");
 	if (colon > 0) {
 		const field = token.slice(0, colon).toLowerCase();
 		const value = token.slice(colon + 1);
 		if (value) {
 			if (EDIT_FIELDS.has(field)) return editClause(value, editedAt);
-			const clause = compileField(field, value);
+			const clause = compileField(field, value, isRawName);
 			if (clause) return clause;
-			return freeText(value);
+			return freeText(value, isRawName);
 		}
 	}
-	return freeText(token);
+	return freeText(token, isRawName);
 }
-function compileField(field, value) {
+function compileField(field, value, isRawName) {
 	switch (field) {
 		case "filename":
 		case "file":
@@ -110,8 +130,9 @@ function compileField(field, value) {
 		case "lens": return (p) => incl(p.exif.lens, value);
 		case "type":
 		case "mime":
-		case "ext": return (p) => incl(p.mimeType, value);
+		case "ext": return typeClause(value, isRawName);
 		case "label":
+		case "colour":
 		case "color": return (p) => p.colorLabel === value.toLowerCase();
 		case "iso": return numClause(value, (p) => p.exif.iso);
 		case "focal":
@@ -132,21 +153,35 @@ function editClause(value, editedAt) {
 		return t !== void 0 && localDate(t).includes(v);
 	};
 }
+function typeClause(value, isRawName) {
+	const v = value.toLowerCase().replace(/^\./, "");
+	if (v === "raw") return isRawName ? (p) => isRawName(p.filename) : () => false;
+	const needles = [v, ...TYPE_SYNONYMS[v] ?? []];
+	return (p) => {
+		const ext = extension(p.filename);
+		return needles.some((n) => incl(p.mimeType, n) || ext.includes(n));
+	};
+}
 function incl(hay, needle) {
 	return !!hay && hay.toLowerCase().includes(needle.toLowerCase());
 }
-function freeText(token) {
+function extension(filename) {
+	const dot = filename.lastIndexOf(".");
+	return dot === -1 ? "" : filename.slice(dot + 1).toLowerCase();
+}
+function freeText(token, isRawName) {
 	const t = token.toLowerCase();
-	return (p) => blob(p).includes(t);
+	return (p) => blob(p, isRawName).includes(t);
 }
 /** Searchable text for bare tokens: filename + keywords + a few EXIF facets,
 *  encoded so "300mm", "iso6400", "6400" and "2024-06" all hit. */
-function blob(p) {
+function blob(p, isRawName) {
 	const e = p.exif;
 	return [
 		p.filename,
 		p.keywords.join(" "),
 		p.mimeType,
+		isRawName?.(p.filename) ? "raw" : "",
 		p.colorLabel === "none" ? "" : p.colorLabel,
 		e.cameraMake,
 		e.cameraModel,
@@ -198,57 +233,64 @@ function localDate(t) {
 //#endregion
 //#region src/sort.ts
 const PREFIX = "com.safelight.advanced-library-sort";
-function text(get) {
+/** Kept last, blanks lead the ascending comparator while descending, so the flip ends with them. */
+function blanksLead(keepLast, direction) {
+	return keepLast && direction === "desc";
+}
+function blankOrder(aBlank, bBlank, lead) {
+	if (aBlank && bBlank) return 0;
+	if (!aBlank && !bBlank) return null;
+	const sign = lead() ? -1 : 1;
+	return aBlank ? sign : -sign;
+}
+function text(get, lead) {
 	return (a, b) => {
 		const av = (get(a) ?? "").trim().toLowerCase();
 		const bv = (get(b) ?? "").trim().toLowerCase();
-		if (!av && !bv) return 0;
-		if (!av) return 1;
-		if (!bv) return -1;
-		return av.localeCompare(bv);
+		return blankOrder(!av, !bv, lead) ?? av.localeCompare(bv);
 	};
 }
-function num(get) {
+function num(get, lead) {
 	return (a, b) => {
 		const av = get(a);
 		const bv = get(b);
-		const am = av == null;
-		const bm = bv == null;
-		if (am && bm) return 0;
-		if (am) return 1;
-		if (bm) return -1;
+		if (av == null || bv == null) return blankOrder(av == null, bv == null, lead) ?? 0;
 		return av - bv;
 	};
 }
 function cameraName(p) {
 	return `${p.exif.cameraMake ?? ""} ${p.exif.cameraModel ?? ""}`.trim();
 }
-const SORTS = [
-	{
-		id: `${PREFIX}.camera`,
-		label: "Camera",
-		compare: text(cameraName),
-		reads: ["exif"]
-	},
-	{
-		id: `${PREFIX}.lens`,
-		label: "Lens",
-		compare: text((p) => p.exif.lens),
-		reads: ["exif"]
-	},
-	{
-		id: `${PREFIX}.focal`,
-		label: "Focal Length",
-		compare: num((p) => p.exif.focalLength),
-		reads: ["exif"]
-	},
-	{
-		id: `${PREFIX}.iso`,
-		label: "ISO",
-		compare: num((p) => p.exif.iso),
-		reads: ["exif"]
-	}
-];
+/** The four sorts; `lead` decides where blanks go, read on every compare. */
+function buildSorts(lead) {
+	return [
+		{
+			id: `${PREFIX}.camera`,
+			label: "Camera",
+			compare: text(cameraName, lead),
+			reads: ["exif"]
+		},
+		{
+			id: `${PREFIX}.lens`,
+			label: "Lens",
+			compare: text((p) => p.exif.lens, lead),
+			reads: ["exif"]
+		},
+		{
+			id: `${PREFIX}.focal`,
+			label: "Focal length",
+			compare: num((p) => p.exif.focalLength, lead),
+			reads: ["exif"]
+		},
+		{
+			id: `${PREFIX}.iso`,
+			label: "ISO",
+			compare: num((p) => p.exif.iso, lead),
+			reads: ["exif"]
+		}
+	];
+}
+buildSorts(() => false);
 //#endregion
 //#region src/icons.ts
 /** Magnifier sized to `size` px. Colour is inherited (currentColor). */
@@ -286,15 +328,15 @@ const TOGGLE_SEARCH_ACTION = `${ID}.focus`;
 function withShortcut(label, combo) {
 	return combo ? `${label} (${combo})` : label;
 }
+/** Action `actionId`'s live combo, re-rendering the caller when it is rebound. */
+function useShortcut(keys, actionId) {
+	keys.stores.useKeybindings((s) => s.overrides[actionId]);
+	return keys.keybindings.getBinding(actionId);
+}
 //#endregion
 //#region src/SearchBar.ts
 function SearchBar() {
 	const ui = api().ui;
-	if (!ui) return h("div", { style: {
-		padding: "10px",
-		fontSize: "11px",
-		color: "var(--color-text-muted)"
-	} }, "Update Safelight to use this panel.");
 	const t = ui.tokens;
 	const react = R();
 	const store = searchStore();
@@ -302,10 +344,11 @@ function SearchBar() {
 	const setQuery = store((s) => s.setQuery);
 	const visible = store((s) => s.visible);
 	const setVisible = store((s) => s.setVisible);
-	const inputRef = react.useRef(null);
+	const fieldRef = react.useRef(null);
+	const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
 	react.useEffect(() => {
 		if (!visible) return;
-		const el = inputRef.current;
+		const el = fieldRef.current?.querySelector("input");
 		if (el) {
 			el.focus();
 			el.select();
@@ -317,13 +360,16 @@ function SearchBar() {
 		setVisible(false);
 	};
 	const active = isQueryActive(query);
-	const field = h("div", { style: {
-		position: "relative",
-		display: "flex",
-		alignItems: "center",
-		width: "20rem",
-		maxWidth: "100%"
-	} }, h("span", { style: {
+	const field = h("div", {
+		ref: fieldRef,
+		style: {
+			position: "relative",
+			display: "flex",
+			alignItems: "center",
+			width: "20rem",
+			maxWidth: "100%"
+		}
+	}, h("span", { style: {
 		position: "absolute",
 		left: "9px",
 		top: "50%",
@@ -331,59 +377,37 @@ function SearchBar() {
 		display: "flex",
 		color: t.textMuted,
 		pointerEvents: "none"
-	} }, searchIcon(14)), h("input", {
-		ref: inputRef,
-		type: "text",
+	} }, searchIcon(14)), h(ui.TextInput, {
 		value: query,
+		onChange: setQuery,
 		placeholder: "Search in library…",
 		title: "Search filename, keywords, camera, lens, ISO, date. Try: heron 300mm · lens:70-300 · iso:>3200 · date:2024-06",
-		onChange: (e) => setQuery(e.currentTarget.value),
 		onKeyDown: (e) => {
 			if (e.key === "Escape") if (query) setQuery("");
 			else close();
 		},
-		onFocus: (e) => {
-			e.currentTarget.style.borderColor = t.accent;
-		},
-		onBlur: (e) => {
-			e.currentTarget.style.borderColor = t.borderSubtle;
-		},
 		style: {
-			width: "100%",
-			boxSizing: "border-box",
-			borderRadius: "4px",
-			border: `1px solid ${t.borderSubtle}`,
-			background: t.surface2,
-			color: t.textPrimary,
-			fontSize: "11px",
-			padding: "5px 26px 5px 28px",
-			outline: "none"
+			paddingLeft: 28,
+			paddingRight: 26
 		}
-	}), active ? h("button", {
+	}), active ? h(ui.Button, {
+		variant: "ghost",
+		size: "icon",
 		onClick: () => setQuery(""),
 		title: "Clear text (Esc)",
 		"aria-label": "Clear search text",
 		style: {
 			position: "absolute",
-			right: "6px",
+			right: 4,
 			top: "50%",
-			transform: "translateY(-50%)",
-			display: "flex",
-			alignItems: "center",
-			background: "transparent",
-			border: "none",
-			padding: 0,
-			cursor: "pointer",
-			color: t.textMuted,
-			fontSize: "15px",
-			lineHeight: 1
+			transform: "translateY(-50%)"
 		}
 	}, "×") : null);
 	const closeButton = h(ui.Button, {
 		variant: "ghost",
-		size: "sm",
+		size: "icon",
 		onClick: close,
-		title: withShortcut("Close search", api().keybindings.getBinding(TOGGLE_SEARCH_ACTION)),
+		title: withShortcut("Close search", combo),
 		"aria-label": "Close search"
 	}, "×");
 	return h("div", { style: {
@@ -400,22 +424,15 @@ function SearchBar() {
 //#region src/SearchToggle.ts
 function SearchToggle() {
 	const ui = api().ui;
-	if (!ui) return null;
 	const store = searchStore();
 	const visible = store((s) => s.visible);
 	const toggle = store((s) => s.toggle);
-	const combo = api().keybindings.getBinding(TOGGLE_SEARCH_ACTION);
-	return h("button", {
-		type: "button",
+	const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
+	return h(ui.ToolbarButton, {
 		onClick: toggle,
 		title: withShortcut(visible ? "Close the library search" : "Search the library", combo),
 		"aria-label": "Toggle library search",
-		"aria-pressed": visible,
-		className: "sl-library-toolbar-action",
-		style: visible ? {
-			background: ui.tokens.surface4,
-			color: ui.tokens.textPrimary
-		} : void 0
+		active: visible
 	}, "Search");
 }
 //#endregion
@@ -428,6 +445,9 @@ const RATING_OP_SYMBOL = {
 	eq: "=",
 	neq: "≠"
 };
+/** Between a summary's parts. A native tooltip keeps every space, so a wider
+*  gap there would not match the row label, where HTML collapses it. */
+const SUMMARY_SEPARATOR = " · ";
 /** Short human summary of a filter, e.g. "≥3★ · red · edited"; "" while it
 *  narrows nothing. */
 function filterSummary(f) {
@@ -437,7 +457,21 @@ function filterSummary(f) {
 	if (f.label !== "any") parts.push(f.label);
 	if (f.keywords.length) parts.push(f.keywords.join(", "));
 	if (f.edited && f.edited !== "any") parts.push(f.edited);
-	return parts.join(" · ");
+	return parts.join(SUMMARY_SEPARATOR);
+}
+const ALL_PHOTOS = "all photos";
+/** The muted text after a row's name, leaving out what only repeats the name
+*  (a search saved without a name of its own is named after its query). */
+function savedDetail(s) {
+	const name = s.name.trim();
+	const parts = [s.query.trim(), filterSummary(s.filter)].filter(Boolean);
+	if (parts.length === 0) return name === ALL_PHOTOS ? "" : ALL_PHOTOS;
+	return parts.filter((p) => p !== name).join(SUMMARY_SEPARATOR);
+}
+/** A row's tooltip: the row's own text in full, since a long name is cut off. */
+function savedRowTitle(s) {
+	const detail = savedDetail(s);
+	return `Apply this saved search: ${s.name}${detail ? `${SUMMARY_SEPARATOR}${detail}` : ""}`;
 }
 /** The whole Library filter a saved search puts back: one saved before the
 *  Edits filter existed sets Edits to All. */
@@ -477,11 +511,6 @@ function save(list) {
 }
 function SmartSearchesPanel() {
 	const ui = api().ui;
-	if (!ui) return h("div", { style: {
-		padding: "10px",
-		fontSize: "11px",
-		color: "var(--color-text-muted)"
-	} }, "Update Safelight to use this panel.");
 	const t = ui.tokens;
 	const react = R();
 	const [list, setList] = react.useState(load);
@@ -494,7 +523,7 @@ function SmartSearchesPanel() {
 	const liveQuery = searchStore()((s) => s.query);
 	const searching = searchStore()((s) => s.visible);
 	const toggleSearch = searchStore()((s) => s.toggle);
-	const combo = api().keybindings.getBinding(TOGGLE_SEARCH_ACTION);
+	const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
 	const liveFilter = api().stores.useUIStore((s) => s.filter);
 	const canSave = isQueryActive(liveQuery) || filterSummary(liveFilter) !== "";
 	const commit = (next) => {
@@ -510,154 +539,94 @@ function SmartSearchesPanel() {
 		setName("");
 	};
 	const onApply = (s) => {
-		searchStore().getState().setQuery(s.query);
+		searchStore().getState().apply(s.query, isQueryActive(s.query));
 		api().stores.useUIStore.getState().setFilter(restoredFilter(s));
 	};
 	const onDelete = (id) => {
 		commit(withoutSavedSearch(list, id));
 	};
-	const textInput = {
-		minWidth: 0,
-		flex: 1,
-		boxSizing: "border-box",
-		borderRadius: "4px",
-		border: `1px solid ${t.borderSubtle}`,
-		background: t.surface2,
-		color: t.textPrimary,
-		fontSize: "11px",
-		padding: "4px 8px",
-		outline: "none"
-	};
-	const ellipsis = {
-		overflow: "hidden",
-		textOverflow: "ellipsis",
-		whiteSpace: "nowrap"
-	};
-	return h("div", { style: {
-		display: "flex",
-		flexDirection: "column",
-		gap: "8px",
-		padding: "8px"
-	} }, h("div", { style: {
-		display: "flex",
-		alignItems: "center",
-		gap: "4px"
-	} }, h(ui.Button, {
-		variant: "ghost",
-		size: "sm",
+	return h(ui.Stack, {
+		gap: 8,
+		style: { padding: 12 }
+	}, h(ui.Row, {
+		gap: 4,
+		align: "stretch"
+	}, h(ui.ToolbarButton, {
 		onClick: toggleSearch,
 		title: withShortcut(searching ? "Close the library search" : "Search the library", combo),
 		"aria-label": "Toggle library search",
-		"aria-pressed": searching,
-		style: searching ? {
-			color: t.accent,
-			padding: "4px"
-		} : { padding: "4px" }
-	}, searchIcon(13)), h("input", {
-		type: "text",
+		active: searching
+	}, searchIcon(13)), h(ui.TextInput, {
 		value: name,
+		onChange: setName,
 		placeholder: "Name this search…",
-		onChange: (e) => setName(e.currentTarget.value),
 		onKeyDown: (e) => {
 			if (e.key === "Enter" && canSave) onSave();
 		},
-		style: textInput
+		style: {
+			flex: 1,
+			minWidth: 0
+		}
 	}), h(ui.Button, {
 		variant: "secondary",
 		size: "sm",
 		onClick: onSave,
 		disabled: !canSave,
 		title: canSave ? "Save the current search + filters" : withShortcut("Search the library", combo) + " or set a filter first"
-	}, "Save")), list.length === 0 ? h("p", { style: {
-		padding: "8px 4px",
-		fontSize: "10px",
-		color: t.textMuted
-	} }, `No saved searches yet. ${combo ? `Search (${combo})` : "Search"} or filter the Library, then Save.`) : h("ul", { style: {
-		display: "flex",
-		flexDirection: "column",
-		gap: "2px",
-		listStyle: "none",
-		margin: 0,
-		padding: 0
-	} }, ...list.map((s) => h("li", {
-		key: s.id,
-		style: {
-			display: "flex",
-			alignItems: "center",
-			gap: "4px",
-			borderRadius: "4px",
-			padding: "4px"
-		},
-		onMouseEnter: (e) => {
-			e.currentTarget.style.background = t.surface2;
-		},
-		onMouseLeave: (e) => {
-			e.currentTarget.style.background = "transparent";
-		}
-	}, h("button", {
-		onClick: () => onApply(s),
-		title: "Apply this saved search",
-		style: {
-			display: "flex",
-			flexDirection: "column",
-			alignItems: "flex-start",
-			textAlign: "left",
-			flex: 1,
-			minWidth: 0,
-			background: "transparent",
-			border: "none",
-			padding: 0,
-			cursor: "pointer"
-		}
-	}, h("span", { style: {
-		display: "flex",
-		alignItems: "center",
-		gap: "6px",
-		maxWidth: "100%",
-		color: t.textPrimary,
-		fontSize: "11px"
-	} }, h("span", { style: {
-		display: "flex",
-		color: t.textMuted
-	} }, searchIcon(12)), h("span", { style: ellipsis }, s.name)), h("span", { style: {
-		maxWidth: "100%",
-		fontSize: "9px",
-		color: t.textMuted,
-		...ellipsis
-	} }, [s.query, filterSummary(s.filter)].filter(Boolean).join("  ·  ") || "all photos")), h("button", {
-		onClick: () => onDelete(s.id),
-		title: "Delete saved search",
-		"aria-label": "Delete saved search",
-		style: {
-			background: "transparent",
-			border: "none",
-			padding: "0 4px",
-			cursor: "pointer",
-			color: t.textMuted,
-			fontSize: "13px",
-			lineHeight: 1
-		},
-		onMouseEnter: (e) => {
-			e.currentTarget.style.color = "#e06666";
-		},
-		onMouseLeave: (e) => {
-			e.currentTarget.style.color = t.textMuted;
-		}
-	}, "×")))));
+	}, "Save")), list.length === 0 ? null : h(ui.List, { ariaLabel: "Saved searches" }, ...list.map((s) => {
+		const detail = savedDetail(s);
+		return h(ui.ListRow, {
+			key: s.id,
+			leading: h("span", { style: {
+				display: "flex",
+				color: t.textMuted
+			} }, searchIcon(12)),
+			label: detail ? h(react.Fragment, null, s.name, h("span", { style: { color: t.textMuted } }, `${SUMMARY_SEPARATOR}${detail}`)) : s.name,
+			onClick: () => onApply(s),
+			title: savedRowTitle(s),
+			onRemove: () => onDelete(s.id),
+			removeLabel: `Delete ${s.name}`
+		});
+	})));
 }
+//#endregion
+//#region src/settings.ts
+const BLANKS_LAST_KEY = "blanksLast";
+const settingsContribution = {
+	title: "Advanced Library Sort",
+	fields: [{
+		key: BLANKS_LAST_KEY,
+		label: "Always sort photos missing the info last",
+		hint: "For Camera, Lens, Focal length and ISO. Off, they follow the sort direction, as Captured does.",
+		type: "boolean",
+		default: false
+	}]
+};
 //#endregion
 //#region src/index.ts
 const GRID_FILTER_ID = `${ID}.filter`;
 const DEBOUNCE_MS = 150;
+let stopSettings = null;
 function activate(api) {
 	initRuntime(api);
 	const store = initSearchStore(api);
-	for (const sort of SORTS) api.registerLibrarySort(sort);
+	let keepBlanksLast = api.settings.get(BLANKS_LAST_KEY, false);
+	const sorts = buildSorts(() => blanksLead(keepBlanksLast, api.stores.useUIStore.getState().sortDirection));
+	const registerSorts = () => {
+		for (const sort of sorts) api.registerLibrarySort(sort);
+	};
+	registerSorts();
+	api.registerSettings(settingsContribution);
+	stopSettings = api.settings.onChange((key, value) => {
+		if (key !== "blanksLast") return;
+		keepBlanksLast = value === true;
+		registerSorts();
+	});
 	const applyFilter = () => {
 		const { query } = store.getState();
 		api.registerGridFilter({
 			id: GRID_FILTER_ID,
-			test: buildMatcher(query, api.catalog.editedAt),
+			test: buildMatcher(query, api.catalog.editedAt, api.library.isRawName),
 			reads: isQueryActive(query) ? void 0 : [],
 			readsEdits: queryReadsEdits(query),
 			onClear: () => store.getState().setQuery("")
@@ -679,14 +648,15 @@ function activate(api) {
 	api.registerSlot({
 		id: `${ID}.toggle`,
 		slot: "library-toolbar",
-		component: SearchToggle
+		component: SearchToggle,
+		order: 90
 	});
 	api.registerKeybinding({
 		id: TOGGLE_SEARCH_ACTION,
 		label: "Toggle library search",
 		category: "Library",
 		defaultCombo: "Ctrl+F",
-		handler: () => store.getState().toggle()
+		handler: () => store.getState().toggleIn(api.stores.useUIStore.getState().activeModule)
 	});
 	api.registerPanel({
 		id: `${ID}.smart`,
@@ -700,6 +670,9 @@ function activate(api) {
 		}
 	});
 }
-function deactivate() {}
+function deactivate() {
+	stopSettings?.();
+	stopSettings = null;
+}
 //#endregion
 export { activate, deactivate };

@@ -2,12 +2,14 @@
 // synchronous — runs client-side over the already-loaded photos array, so no
 // index or backend is needed for typical project sizes.
 //
-// Grammar (whitespace-separated tokens, ANDed together — Lightroom's filter-bar
-// behaviour):
+// Grammar (whitespace-separated tokens, ANDed together):
 //   bare token        → substring match across filename, keywords, mimeType,
-//                       colour label, camera, lens, "<focal>mm", "iso<n>", date
+//                       "raw" for a RAW file, colour label, camera, lens,
+//                       "<focal>mm", "iso<n>", date
 //   field:value       → scoped match (see FIELD_ALIASES below)
-//     text fields (filename/keyword/camera/lens/type/label/date) → substring
+//     text fields (filename/keyword/camera/lens/label/date) → substring
+//     type:/ext:/mime: → "raw" for any RAW format, else a substring of the MIME
+//       type or the file extension, with jpg/jpeg and tif/tiff as one
 //     numeric fields (iso/focal) → comparator: >n >=n <n <=n =n, plain n, or n-m
 //     edited:yes / edited:no → photos with an edit, or without (also y/n,
 //       true/false); any other value matches the edit's local date, as date: does
@@ -29,17 +31,26 @@ export type Matcher = (photo: CatalogPhoto) => boolean;
  *  api.catalog.editedAt. */
 export type EditLookup = (photoId: string) => number | undefined;
 
+/** Whether a file name is one of Safelight's RAW formats: api.library.isRawName. */
+export type RawNameTest = (filename: string) => boolean;
+
 const EDIT_FIELDS = new Set(["edited", "edit"]);
 const YES = new Set(["yes", "y", "true"]);
 const NO = new Set(["no", "n", "false"]);
+const TYPE_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  jpg: ["jpeg"],
+  jpeg: ["jpg"],
+  tif: ["tiff"],
+  tiff: ["tif"],
+};
 
 /** Build a matcher from a raw query. Empty/whitespace matches everything.
  *  Without `editedAt` (a Safelight older than 3.2.6), an edited: term matches
- *  nothing. */
-export function buildMatcher(raw: string, editedAt?: EditLookup): Matcher {
+ *  nothing; without `isRawName`, type:raw and a bare raw match nothing. */
+export function buildMatcher(raw: string, editedAt?: EditLookup, isRawName?: RawNameTest): Matcher {
   const tokens = tokenize(raw);
   if (tokens.length === 0) return () => true;
-  const clauses = tokens.map((token) => compileToken(token, editedAt));
+  const clauses = tokens.map((token) => compileToken(token, editedAt, isRawName));
   return (photo) => clauses.every((c) => c(photo));
 }
 
@@ -60,24 +71,28 @@ function tokenize(raw: string): string[] {
   return raw.trim().split(/\s+/).filter(Boolean);
 }
 
-function compileToken(token: string, editedAt: EditLookup | undefined): Matcher {
+function compileToken(
+  token: string,
+  editedAt: EditLookup | undefined,
+  isRawName: RawNameTest | undefined,
+): Matcher {
   const colon = token.indexOf(":");
   if (colon > 0) {
     const field = token.slice(0, colon).toLowerCase();
     const value = token.slice(colon + 1);
     if (value) {
       if (EDIT_FIELDS.has(field)) return editClause(value, editedAt);
-      const clause = compileField(field, value);
+      const clause = compileField(field, value, isRawName);
       if (clause) return clause;
       // Unknown field → search its value as free text (forgiving fallback).
-      return freeText(value);
+      return freeText(value, isRawName);
     }
     // Empty value (e.g. "foo:") → treat the whole token as free text.
   }
-  return freeText(token);
+  return freeText(token, isRawName);
 }
 
-function compileField(field: string, value: string): Matcher | null {
+function compileField(field: string, value: string, isRawName: RawNameTest | undefined): Matcher | null {
   switch (field) {
     case "filename":
     case "file":
@@ -97,8 +112,9 @@ function compileField(field: string, value: string): Matcher | null {
     case "type":
     case "mime":
     case "ext":
-      return (p) => incl(p.mimeType, value);
+      return typeClause(value, isRawName);
     case "label":
+    case "colour":
     case "color":
       return (p) => p.colorLabel === value.toLowerCase();
     case "iso":
@@ -126,25 +142,41 @@ function editClause(value: string, editedAt: EditLookup | undefined): Matcher {
   };
 }
 
+function typeClause(value: string, isRawName: RawNameTest | undefined): Matcher {
+  const v = value.toLowerCase().replace(/^\./, "");
+  if (v === "raw") return isRawName ? (p) => isRawName(p.filename) : () => false;
+  const needles = [v, ...(TYPE_SYNONYMS[v] ?? [])];
+  return (p) => {
+    const ext = extension(p.filename);
+    return needles.some((n) => incl(p.mimeType, n) || ext.includes(n));
+  };
+}
+
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 function incl(hay: string | undefined, needle: string): boolean {
   return !!hay && hay.toLowerCase().includes(needle.toLowerCase());
 }
 
-function freeText(token: string): Matcher {
+function extension(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  return dot === -1 ? "" : filename.slice(dot + 1).toLowerCase();
+}
+
+function freeText(token: string, isRawName: RawNameTest | undefined): Matcher {
   const t = token.toLowerCase();
-  return (p) => blob(p).includes(t);
+  return (p) => blob(p, isRawName).includes(t);
 }
 
 /** Searchable text for bare tokens: filename + keywords + a few EXIF facets,
  *  encoded so "300mm", "iso6400", "6400" and "2024-06" all hit. */
-function blob(p: CatalogPhoto): string {
+function blob(p: CatalogPhoto, isRawName: RawNameTest | undefined): string {
   const e = p.exif;
   return [
     p.filename,
     p.keywords.join(" "),
     p.mimeType,
+    isRawName?.(p.filename) ? "raw" : "",
     p.colorLabel === "none" ? "" : p.colorLabel,
     e.cameraMake,
     e.cameraModel,

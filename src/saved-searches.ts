@@ -1,4 +1,4 @@
-// Saved-search list edits for the Smart Searches panel, kept free of React and
+// Saved-search list edits for the saved searches panel, kept free of React and
 // the runtime so they can be tested directly.
 
 import type { EditedFilter, LibraryFilter } from "./safelight";
@@ -20,6 +20,10 @@ const RATING_OP_SYMBOL: Record<string, string> = {
   neq: "≠",
 };
 
+/** Between a summary's parts. A native tooltip keeps every space, so a wider
+ *  gap there would not match the row label, where HTML collapses it. */
+export const SUMMARY_SEPARATOR = " · ";
+
 /** Short human summary of a filter, e.g. "≥3★ · red · edited"; "" while it
  *  narrows nothing. */
 export function filterSummary(f: SavedSearch["filter"]): string {
@@ -29,7 +33,29 @@ export function filterSummary(f: SavedSearch["filter"]): string {
   if (f.label !== "any") parts.push(f.label);
   if (f.keywords.length) parts.push(f.keywords.join(", "));
   if (f.edited && f.edited !== "any") parts.push(f.edited);
-  return parts.join(" · ");
+  return parts.join(SUMMARY_SEPARATOR);
+}
+
+const ALL_PHOTOS = "all photos";
+
+/** What a saved search narrows by: its query, then its filters. */
+export function savedSummary(s: SavedSearch): string {
+  return [s.query.trim(), filterSummary(s.filter)].filter(Boolean).join(SUMMARY_SEPARATOR) || ALL_PHOTOS;
+}
+
+/** The muted text after a row's name, leaving out what only repeats the name
+ *  (a search saved without a name of its own is named after its query). */
+export function savedDetail(s: SavedSearch): string {
+  const name = s.name.trim();
+  const parts = [s.query.trim(), filterSummary(s.filter)].filter(Boolean);
+  if (parts.length === 0) return name === ALL_PHOTOS ? "" : ALL_PHOTOS;
+  return parts.filter((p) => p !== name).join(SUMMARY_SEPARATOR);
+}
+
+/** A row's tooltip: the row's own text in full, since a long name is cut off. */
+export function savedRowTitle(s: SavedSearch): string {
+  const detail = savedDetail(s);
+  return `Apply this saved search: ${s.name}${detail ? `${SUMMARY_SEPARATOR}${detail}` : ""}`;
 }
 
 /** The whole Library filter a saved search puts back: one saved before the

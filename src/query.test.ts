@@ -34,8 +34,12 @@ let failed = 0;
 const editTimes = new Map<string, number>();
 const editedAt = (id: string) => editTimes.get(id);
 
+// Stands in for api.library.isRawName (Safelight's RAW formats, by extension).
+const RAW_EXTS = new Set(["nef", "arw", "cr3", "raf", "rw2", "dng"]);
+const isRawName = (name: string) => RAW_EXTS.has(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
+
 function check(name: string, query: string, p: CatalogPhoto, expected: boolean) {
-  const got = buildMatcher(query, editedAt)(p);
+  const got = buildMatcher(query, editedAt, isRawName)(p);
   if (got === expected) {
     passed++;
     console.log(`  ✓ ${name}`);
@@ -72,8 +76,46 @@ check("keyword bare miss", "heron", owl, false);
 check("keyword:field", "keyword:owl", owl, true);
 check("mime type:field", "type:jpeg", owl, true);
 check("mime type:field miss", "type:jpeg", heron, false);
+const jpegNamed = photo({ filename: "IMG_0001.jpeg", mimeType: "image/jpeg" });
+const sony = photo({ filename: "DSC01234.ARW", mimeType: "image/x-sony-arw" });
+const chart = photo({ filename: "colour-chart.png", mimeType: "image/png" });
+check("type:raw finds a NEF", "type:raw", heron, true);
+check("type:raw finds an ARW", "type:raw", sony, true);
+check("type:raw skips a JPEG", "type:raw", owl, false);
+check("type:raw skips a PNG", "type:raw", chart, false);
+check("ext:raw alias", "ext:raw", sony, true);
+check("type:RAW is case-blind", "type:RAW", heron, true);
+check("type:jpg finds a .jpeg file", "type:jpg", jpegNamed, true);
+check("ext:jpg finds a .jpeg file", "ext:jpg", jpegNamed, true);
+check("ext:jpg finds a .JPG file", "ext:jpg", owl, true);
+check("ext:jpeg finds a .JPG file", "ext:jpeg", owl, true);
+check("ext:jpg skips a NEF", "ext:jpg", heron, false);
+check("ext:tif finds a .tiff file", "ext:tif", photo({ filename: "scan.tiff", mimeType: "image/tiff" }), true);
+check("ext:tiff finds a .tif file", "ext:tiff", photo({ filename: "scan.tif", mimeType: "" }), true);
+check("ext:arw by extension alone", "ext:arw", photo({ filename: "A.ARW", mimeType: "" }), true);
+check("bare raw finds a NEF, as type:raw does", "raw", heron, true);
+check("bare raw finds an ARW", "raw", sony, true);
+check("bare RAW is case-blind", "RAW", sony, true);
+check("bare raw skips a JPEG", "raw", owl, false);
+check("bare raw skips a PNG", "raw", chart, false);
+check("unknown-field fallback raw finds a NEF", "format:raw", heron, true);
+check("type:png still reads the MIME type", "type:png", chart, true);
+check("type:nikon still reads the MIME type", "type:nikon", heron, true);
+{
+  const got = buildMatcher("type:raw")(heron);
+  if (got === false) {
+    passed++;
+    console.log("  ✓ type:raw matches nothing without a RAW lookup");
+  } else {
+    failed++;
+    console.log("  ✗ type:raw without a RAW lookup should match nothing");
+  }
+}
 check("label:field", "label:red", owl, true);
 check("label:field miss", "label:red", heron, false);
+check("colour alias", "colour:red", owl, true);
+check("colour alias miss", "colour:red", heron, false);
+check("colour alias reads only the label", "colour:bird", owl, false);
 
 // Tier 2 — EXIF
 check("camera bare", "d5300", heron, true);

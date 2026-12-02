@@ -4,25 +4,21 @@
 
 import { h, api } from "./runtime";
 import { searchStore } from "./search-store";
-import { TOGGLE_SEARCH_ACTION, withShortcut } from "./shortcut";
+import { TOGGLE_SEARCH_ACTION, useShortcut, withShortcut } from "./shortcut";
 
 export function SearchToggle() {
   const ui = api().ui;
-  if (!ui) return null;
   const store = searchStore();
   const visible: boolean = store((s) => s.visible);
   const toggle: () => void = store((s) => s.toggle);
-  const combo = api().keybindings.getBinding(TOGGLE_SEARCH_ACTION);
+  const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
   return h(
-    "button",
+    ui.ToolbarButton,
     {
-      type: "button",
       onClick: toggle,
       title: withShortcut(visible ? "Close the library search" : "Search the library", combo),
       "aria-label": "Toggle library search",
-      "aria-pressed": visible,
-      className: "sl-library-toolbar-action",
-      style: visible ? { background: ui.tokens.surface4, color: ui.tokens.textPrimary } : undefined,
+      active: visible,
     },
     "Search",
   );
