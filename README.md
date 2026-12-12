@@ -64,6 +64,10 @@ Click its magnifier to open the search, type, then name it and press **Save**.
 Clicking a saved search opens the search bar with its query, so you can always
 see what is narrowing the grid.
 
+## Languages
+
+From 1.4.0, on Safelight 3.2.11 or newer, the search bar, the panel, the sorts and Preferences ▸ Advanced Library Sort follow Safelight's language: English, French, German, Simplified Chinese and Traditional Chinese. The translations are in `locales/`, keyed by the English text. The query words (`lens:`, `iso:`, `date:` and the rest) stay in English, and a saved search keeps the name it was saved with.
+
 ## Privacy
 
 Everything runs locally over the photos already in your catalogue. No indexing

@@ -1,7 +1,15 @@
 // Saved-search list edits for the saved searches panel, kept free of React and
 // the runtime so they can be tested directly.
 
-import type { EditedFilter, LibraryFilter } from "./safelight";
+import type { ColorLabel, EditedFilter, LibraryFilter } from "./safelight";
+
+/** api.i18n.t's shape: the interface language's text for an English key. */
+export type Translate = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+
+/** The English key itself with its placeholders filled, as Safelight shows a
+ *  key no locale file has: the text of helpers called without a translator. */
+export const english: Translate = (key, values) =>
+  key.replace(/\{(\w+)\}/g, (token, name: string) => (values?.[name] === undefined ? token : String(values[name])));
 
 export interface SavedSearch {
   id: string;
@@ -24,15 +32,26 @@ const RATING_OP_SYMBOL: Record<string, string> = {
  *  gap there would not match the row label, where HTML collapses it. */
 export const SUMMARY_SEPARATOR = " · ";
 
+/** How a summary names each filter value, keyed for translation. */
+export const SUMMARY_WORDS: {
+  flag: Readonly<Record<Exclude<LibraryFilter["flag"], "any">, string>>;
+  label: Readonly<Record<ColorLabel, string>>;
+  edited: Readonly<Record<Exclude<EditedFilter, "any">, string>>;
+} = {
+  flag: { pick: "pick", reject: "reject" },
+  label: { none: "none", red: "red", yellow: "yellow", green: "green", blue: "blue", purple: "purple" },
+  edited: { edited: "edited", unedited: "unedited" },
+};
+
 /** Short human summary of a filter, e.g. "≥3★ · red · edited"; "" while it
  *  narrows nothing. */
-export function filterSummary(f: SavedSearch["filter"]): string {
+export function filterSummary(f: SavedSearch["filter"], t: Translate = english): string {
   const parts: string[] = [];
   if (f.rating > 0 || f.ratingOp !== "gte") parts.push(`${RATING_OP_SYMBOL[f.ratingOp] ?? "≥"}${f.rating}★`);
-  if (f.flag !== "any") parts.push(f.flag);
-  if (f.label !== "any") parts.push(f.label);
+  if (f.flag !== "any") parts.push(t(SUMMARY_WORDS.flag[f.flag]));
+  if (f.label !== "any") parts.push(t(SUMMARY_WORDS.label[f.label]));
   if (f.keywords.length) parts.push(f.keywords.join(", "));
-  if (f.edited && f.edited !== "any") parts.push(f.edited);
+  if (f.edited && f.edited !== "any") parts.push(t(SUMMARY_WORDS.edited[f.edited]));
   return parts.join(SUMMARY_SEPARATOR);
 }
 
@@ -45,17 +64,20 @@ export function savedSummary(s: SavedSearch): string {
 
 /** The muted text after a row's name, leaving out what only repeats the name
  *  (a search saved without a name of its own is named after its query). */
-export function savedDetail(s: SavedSearch): string {
+export function savedDetail(s: SavedSearch, t: Translate = english): string {
   const name = s.name.trim();
-  const parts = [s.query.trim(), filterSummary(s.filter)].filter(Boolean);
-  if (parts.length === 0) return name === ALL_PHOTOS ? "" : ALL_PHOTOS;
+  const parts = [s.query.trim(), filterSummary(s.filter, t)].filter(Boolean);
+  const all = t(ALL_PHOTOS);
+  if (parts.length === 0) return name === all ? "" : all;
   return parts.filter((p) => p !== name).join(SUMMARY_SEPARATOR);
 }
 
 /** A row's tooltip: the row's own text in full, since a long name is cut off. */
-export function savedRowTitle(s: SavedSearch): string {
-  const detail = savedDetail(s);
-  return `Apply this saved search: ${s.name}${detail ? `${SUMMARY_SEPARATOR}${detail}` : ""}`;
+export function savedRowTitle(s: SavedSearch, t: Translate = english): string {
+  const detail = savedDetail(s, t);
+  return detail
+    ? t("Apply this saved search: {name} · {detail}", { name: s.name, detail })
+    : t("Apply this saved search: {name}", { name: s.name });
 }
 
 /** The whole Library filter a saved search puts back: one saved before the

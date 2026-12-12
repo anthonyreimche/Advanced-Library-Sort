@@ -16,7 +16,7 @@ import { TOGGLE_SEARCH_ACTION, useShortcut, withShortcut } from "./shortcut";
 
 export function SearchBar() {
   const ui = api().ui;
-  const t = ui.tokens;
+  const tokens = ui.tokens;
   const react = R();
   const store = searchStore();
   const query: string = store((s) => s.query);
@@ -25,6 +25,7 @@ export function SearchBar() {
   const setVisible: (v: boolean) => void = store((s) => s.setVisible);
   const fieldRef = react.useRef<HTMLDivElement>(null);
   const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
+  const t = api().i18n.useT();
 
   // Focus (and select) the field whenever the bar becomes visible.
   react.useEffect(() => {
@@ -66,7 +67,7 @@ export function SearchBar() {
           top: "50%",
           transform: "translateY(-50%)",
           display: "flex",
-          color: t.textMuted,
+          color: tokens.textMuted,
           pointerEvents: "none",
         },
       },
@@ -75,9 +76,8 @@ export function SearchBar() {
     h(ui.TextInput, {
       value: query,
       onChange: setQuery,
-      placeholder: "Search in library…",
-      title:
-        "Search filename, keywords, camera, lens, ISO, date. Try: heron 300mm · lens:70-300 · iso:>3200 · date:2024-06",
+      placeholder: t("Search in library…"),
+      title: t("Search filename, keywords, camera, lens, ISO, date. Try: heron 300mm · lens:70-300 · iso:>3200 · date:2024-06"),
       onKeyDown: (e: { key: string }) => {
         // Esc clears the text, or closes the bar when it's already empty.
         if (e.key === "Escape") {
@@ -94,8 +94,8 @@ export function SearchBar() {
             variant: "ghost",
             size: "icon",
             onClick: () => setQuery(""),
-            title: "Clear text (Esc)",
-            "aria-label": "Clear search text",
+            title: t("Clear text (Esc)"),
+            "aria-label": t("Clear search text"),
             style: { position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)" },
           },
           "×",
@@ -109,8 +109,8 @@ export function SearchBar() {
       variant: "ghost",
       size: "icon",
       onClick: close,
-      title: withShortcut("Close search", combo),
-      "aria-label": "Close search",
+      title: withShortcut(t("Close search"), combo),
+      "aria-label": t("Close search"),
     },
     "×",
   );
@@ -124,8 +124,8 @@ export function SearchBar() {
         justifyContent: "space-between",
         gap: "8px",
         padding: "6px 12px",
-        borderBottom: `1px solid ${t.borderSubtle}`,
-        background: t.surface1,
+        borderBottom: `1px solid ${tokens.borderSubtle}`,
+        background: tokens.surface1,
       },
     },
     field,

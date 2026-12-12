@@ -337,7 +337,7 @@ function useShortcut(keys, actionId) {
 //#region src/SearchBar.ts
 function SearchBar() {
 	const ui = api().ui;
-	const t = ui.tokens;
+	const tokens = ui.tokens;
 	const react = R();
 	const store = searchStore();
 	const query = store((s) => s.query);
@@ -346,6 +346,7 @@ function SearchBar() {
 	const setVisible = store((s) => s.setVisible);
 	const fieldRef = react.useRef(null);
 	const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
+	const t = api().i18n.useT();
 	react.useEffect(() => {
 		if (!visible) return;
 		const el = fieldRef.current?.querySelector("input");
@@ -375,13 +376,13 @@ function SearchBar() {
 		top: "50%",
 		transform: "translateY(-50%)",
 		display: "flex",
-		color: t.textMuted,
+		color: tokens.textMuted,
 		pointerEvents: "none"
 	} }, searchIcon(14)), h(ui.TextInput, {
 		value: query,
 		onChange: setQuery,
-		placeholder: "Search in library…",
-		title: "Search filename, keywords, camera, lens, ISO, date. Try: heron 300mm · lens:70-300 · iso:>3200 · date:2024-06",
+		placeholder: t("Search in library…"),
+		title: t("Search filename, keywords, camera, lens, ISO, date. Try: heron 300mm · lens:70-300 · iso:>3200 · date:2024-06"),
 		onKeyDown: (e) => {
 			if (e.key === "Escape") if (query) setQuery("");
 			else close();
@@ -394,8 +395,8 @@ function SearchBar() {
 		variant: "ghost",
 		size: "icon",
 		onClick: () => setQuery(""),
-		title: "Clear text (Esc)",
-		"aria-label": "Clear search text",
+		title: t("Clear text (Esc)"),
+		"aria-label": t("Clear search text"),
 		style: {
 			position: "absolute",
 			right: 4,
@@ -407,8 +408,8 @@ function SearchBar() {
 		variant: "ghost",
 		size: "icon",
 		onClick: close,
-		title: withShortcut("Close search", combo),
-		"aria-label": "Close search"
+		title: withShortcut(t("Close search"), combo),
+		"aria-label": t("Close search")
 	}, "×");
 	return h("div", { style: {
 		display: "flex",
@@ -416,8 +417,8 @@ function SearchBar() {
 		justifyContent: "space-between",
 		gap: "8px",
 		padding: "6px 12px",
-		borderBottom: `1px solid ${t.borderSubtle}`,
-		background: t.surface1
+		borderBottom: `1px solid ${tokens.borderSubtle}`,
+		background: tokens.surface1
 	} }, field, closeButton);
 }
 //#endregion
@@ -428,15 +429,19 @@ function SearchToggle() {
 	const visible = store((s) => s.visible);
 	const toggle = store((s) => s.toggle);
 	const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
+	const t = api().i18n.useT();
 	return h(ui.ToolbarButton, {
 		onClick: toggle,
-		title: withShortcut(visible ? "Close the library search" : "Search the library", combo),
-		"aria-label": "Toggle library search",
+		title: withShortcut(visible ? t("Close the library search") : t("Search the library"), combo),
+		"aria-label": t("Toggle library search"),
 		active: visible
-	}, "Search");
+	}, t("Search"));
 }
 //#endregion
 //#region src/saved-searches.ts
+/** The English key itself with its placeholders filled, as Safelight shows a
+*  key no locale file has: the text of helpers called without a translator. */
+const english = (key, values) => key.replace(/\{(\w+)\}/g, (token, name) => values?.[name] === void 0 ? token : String(values[name]));
 const RATING_OP_SYMBOL = {
 	lt: "<",
 	lte: "≤",
@@ -448,30 +453,53 @@ const RATING_OP_SYMBOL = {
 /** Between a summary's parts. A native tooltip keeps every space, so a wider
 *  gap there would not match the row label, where HTML collapses it. */
 const SUMMARY_SEPARATOR = " · ";
+/** How a summary names each filter value, keyed for translation. */
+const SUMMARY_WORDS = {
+	flag: {
+		pick: "pick",
+		reject: "reject"
+	},
+	label: {
+		none: "none",
+		red: "red",
+		yellow: "yellow",
+		green: "green",
+		blue: "blue",
+		purple: "purple"
+	},
+	edited: {
+		edited: "edited",
+		unedited: "unedited"
+	}
+};
 /** Short human summary of a filter, e.g. "≥3★ · red · edited"; "" while it
 *  narrows nothing. */
-function filterSummary(f) {
+function filterSummary(f, t = english) {
 	const parts = [];
 	if (f.rating > 0 || f.ratingOp !== "gte") parts.push(`${RATING_OP_SYMBOL[f.ratingOp] ?? "≥"}${f.rating}★`);
-	if (f.flag !== "any") parts.push(f.flag);
-	if (f.label !== "any") parts.push(f.label);
+	if (f.flag !== "any") parts.push(t(SUMMARY_WORDS.flag[f.flag]));
+	if (f.label !== "any") parts.push(t(SUMMARY_WORDS.label[f.label]));
 	if (f.keywords.length) parts.push(f.keywords.join(", "));
-	if (f.edited && f.edited !== "any") parts.push(f.edited);
+	if (f.edited && f.edited !== "any") parts.push(t(SUMMARY_WORDS.edited[f.edited]));
 	return parts.join(SUMMARY_SEPARATOR);
 }
 const ALL_PHOTOS = "all photos";
 /** The muted text after a row's name, leaving out what only repeats the name
 *  (a search saved without a name of its own is named after its query). */
-function savedDetail(s) {
+function savedDetail(s, t = english) {
 	const name = s.name.trim();
-	const parts = [s.query.trim(), filterSummary(s.filter)].filter(Boolean);
-	if (parts.length === 0) return name === ALL_PHOTOS ? "" : ALL_PHOTOS;
+	const parts = [s.query.trim(), filterSummary(s.filter, t)].filter(Boolean);
+	const all = t(ALL_PHOTOS);
+	if (parts.length === 0) return name === all ? "" : all;
 	return parts.filter((p) => p !== name).join(SUMMARY_SEPARATOR);
 }
 /** A row's tooltip: the row's own text in full, since a long name is cut off. */
-function savedRowTitle(s) {
-	const detail = savedDetail(s);
-	return `Apply this saved search: ${s.name}${detail ? `${SUMMARY_SEPARATOR}${detail}` : ""}`;
+function savedRowTitle(s, t = english) {
+	const detail = savedDetail(s, t);
+	return detail ? t("Apply this saved search: {name} · {detail}", {
+		name: s.name,
+		detail
+	}) : t("Apply this saved search: {name}", { name: s.name });
 }
 /** The whole Library filter a saved search puts back: one saved before the
 *  Edits filter existed sets Edits to All. */
@@ -511,7 +539,8 @@ function save(list) {
 }
 function SmartSearchesPanel() {
 	const ui = api().ui;
-	const t = ui.tokens;
+	const tokens = ui.tokens;
+	const t = api().i18n.useT();
 	const react = R();
 	const [list, setList] = react.useState(load);
 	const [name, setName] = react.useState("");
@@ -532,7 +561,7 @@ function SmartSearchesPanel() {
 	};
 	const onSave = () => {
 		commit(withSavedSearch(list, {
-			name: name.trim() || liveQuery.trim() || filterSummary(liveFilter) || "Untitled search",
+			name: name.trim() || liveQuery.trim() || filterSummary(liveFilter, t) || t("Untitled search"),
 			query: liveQuery,
 			filter: liveFilter
 		}));
@@ -553,13 +582,13 @@ function SmartSearchesPanel() {
 		align: "stretch"
 	}, h(ui.ToolbarButton, {
 		onClick: toggleSearch,
-		title: withShortcut(searching ? "Close the library search" : "Search the library", combo),
-		"aria-label": "Toggle library search",
+		title: withShortcut(searching ? t("Close the library search") : t("Search the library"), combo),
+		"aria-label": t("Toggle library search"),
 		active: searching
 	}, searchIcon(13)), h(ui.TextInput, {
 		value: name,
 		onChange: setName,
-		placeholder: "Name this search…",
+		placeholder: t("Name this search…"),
 		onKeyDown: (e) => {
 			if (e.key === "Enter" && canSave) onSave();
 		},
@@ -572,20 +601,20 @@ function SmartSearchesPanel() {
 		size: "sm",
 		onClick: onSave,
 		disabled: !canSave,
-		title: canSave ? "Save the current search + filters" : withShortcut("Search the library", combo) + " or set a filter first"
-	}, "Save")), list.length === 0 ? null : h(ui.List, { ariaLabel: "Saved searches" }, ...list.map((s) => {
-		const detail = savedDetail(s);
+		title: canSave ? t("Save the current search + filters") : combo ? t("Search the library ({combo}) or set a filter first", { combo }) : t("Search the library or set a filter first")
+	}, t("Save"))), list.length === 0 ? null : h(ui.List, { ariaLabel: t("Saved searches") }, ...list.map((s) => {
+		const detail = savedDetail(s, t);
 		return h(ui.ListRow, {
 			key: s.id,
 			leading: h("span", { style: {
 				display: "flex",
-				color: t.textMuted
+				color: tokens.textMuted
 			} }, searchIcon(12)),
-			label: detail ? h(react.Fragment, null, s.name, h("span", { style: { color: t.textMuted } }, `${SUMMARY_SEPARATOR}${detail}`)) : s.name,
+			label: detail ? h(react.Fragment, null, s.name, h("span", { style: { color: tokens.textMuted } }, `${SUMMARY_SEPARATOR}${detail}`)) : s.name,
 			onClick: () => onApply(s),
-			title: savedRowTitle(s),
+			title: savedRowTitle(s, t),
 			onRemove: () => onDelete(s.id),
-			removeLabel: `Delete ${s.name}`
+			removeLabel: t("Delete {name}", { name: s.name })
 		});
 	})));
 }

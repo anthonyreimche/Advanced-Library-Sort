@@ -34,7 +34,8 @@ function save(list: SavedSearch[]): void {
 
 export function SmartSearchesPanel() {
   const ui = api().ui;
-  const t = ui.tokens;
+  const tokens = ui.tokens;
+  const t = api().i18n.useT();
   const react = R();
   const [list, setList] = react.useState(load);
   const [name, setName] = react.useState("");
@@ -62,8 +63,8 @@ export function SmartSearchesPanel() {
     const label =
       name.trim() ||
       liveQuery.trim() ||
-      filterSummary(liveFilter) ||
-      "Untitled search";
+      filterSummary(liveFilter, t) ||
+      t("Untitled search");
     commit(withSavedSearch(list, { name: label, query: liveQuery, filter: liveFilter }));
     setName("");
   };
@@ -90,8 +91,8 @@ export function SmartSearchesPanel() {
         ui.ToolbarButton,
         {
           onClick: toggleSearch,
-          title: withShortcut(searching ? "Close the library search" : "Search the library", combo),
-          "aria-label": "Toggle library search",
+          title: withShortcut(searching ? t("Close the library search") : t("Search the library"), combo),
+          "aria-label": t("Toggle library search"),
           active: searching,
         },
         searchIcon(13),
@@ -99,7 +100,7 @@ export function SmartSearchesPanel() {
       h(ui.TextInput, {
         value: name,
         onChange: setName,
-        placeholder: "Name this search…",
+        placeholder: t("Name this search…"),
         onKeyDown: (e: { key: string }) => {
           if (e.key === "Enter" && canSave) onSave();
         },
@@ -113,29 +114,31 @@ export function SmartSearchesPanel() {
           onClick: onSave,
           disabled: !canSave,
           title: canSave
-            ? "Save the current search + filters"
-            : withShortcut("Search the library", combo) + " or set a filter first",
+            ? t("Save the current search + filters")
+            : combo
+              ? t("Search the library ({combo}) or set a filter first", { combo })
+              : t("Search the library or set a filter first"),
         },
-        "Save",
+        t("Save"),
       ),
     ),
     list.length === 0
       ? null
       : h(
           ui.List,
-          { ariaLabel: "Saved searches" },
+          { ariaLabel: t("Saved searches") },
           ...list.map((s: SavedSearch) => {
-            const detail = savedDetail(s);
+            const detail = savedDetail(s, t);
             return h(ui.ListRow, {
               key: s.id,
-              leading: h("span", { style: { display: "flex", color: t.textMuted } }, searchIcon(12)),
+              leading: h("span", { style: { display: "flex", color: tokens.textMuted } }, searchIcon(12)),
               label: detail
-                ? h(react.Fragment, null, s.name, h("span", { style: { color: t.textMuted } }, `${SUMMARY_SEPARATOR}${detail}`))
+                ? h(react.Fragment, null, s.name, h("span", { style: { color: tokens.textMuted } }, `${SUMMARY_SEPARATOR}${detail}`))
                 : s.name,
               onClick: () => onApply(s),
-              title: savedRowTitle(s),
+              title: savedRowTitle(s, t),
               onRemove: () => onDelete(s.id),
-              removeLabel: `Delete ${s.name}`,
+              removeLabel: t("Delete {name}", { name: s.name }),
             });
           }),
         ),

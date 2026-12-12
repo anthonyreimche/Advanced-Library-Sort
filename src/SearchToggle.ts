@@ -12,14 +12,15 @@ export function SearchToggle() {
   const visible: boolean = store((s) => s.visible);
   const toggle: () => void = store((s) => s.toggle);
   const combo = useShortcut(api(), TOGGLE_SEARCH_ACTION);
+  const t = api().i18n.useT();
   return h(
     ui.ToolbarButton,
     {
       onClick: toggle,
-      title: withShortcut(visible ? "Close the library search" : "Search the library", combo),
-      "aria-label": "Toggle library search",
+      title: withShortcut(visible ? t("Close the library search") : t("Search the library"), combo),
+      "aria-label": t("Toggle library search"),
       active: visible,
     },
-    "Search",
+    t("Search"),
   );
 }
